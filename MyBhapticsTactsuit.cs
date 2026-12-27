@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using BepInEx;
@@ -41,11 +42,48 @@ namespace MyBhapticsTactsuit
 
             if (res > 0)
             {
-                LOG("Failed to do bhaptics initialization...");
+                Plugin.Log.LogError("Failed to do bhaptics initialization: " + BhapticsUtils.ErrorCodeToMessage(res) + " (" + res + ")");
             }
             LOG("Starting HeartBeat thread...");
             Thread HeartBeatThread = new Thread(HeartBeatFunc);
             HeartBeatThread.Start();
+            // asks the bHaptics server, so don't let the game wait for it
+            Thread CheckThread = new Thread(CheckPatterns);
+            CheckThread.IsBackground = true;
+            CheckThread.Start();
+        }
+
+        // Compare the patterns the mod uses with the ones that are deployed in the bHaptics portal project
+        private void CheckPatterns()
+        {
+            try
+            {
+                List<MappingMetaData> deployed = BhapticsSDK2.GetEventList();
+                if (deployed.Count == 0)
+                {
+                    Plugin.Log.LogWarning("Could not get the list of patterns from the bHaptics portal.");
+                }
+                else
+                {
+                    List<string> names = deployed.Select(e => e.key).ToList();
+                    Plugin.LogDebug("Patterns in the bHaptics portal project: " + string.Join(", ", names));
+                    foreach (string pattern in Plugin.AllPatterns)
+                    {
+                        if (!names.Contains(pattern)) Plugin.Log.LogWarning("Pattern \"" + pattern + "\" is not in the deployed bHaptics portal project.");
+                    }
+                }
+
+                if (!Plugin.DebugLog) return;
+                // give the bHaptics Player some time to connect
+                Thread.Sleep(5000);
+                List<HapticDevice> devices = BhapticsSDK2.GetDevices();
+                if (devices.Count == 0) Plugin.LogDebug("No bHaptics devices found. Is the bHaptics Player running?");
+                foreach (HapticDevice device in devices)
+                {
+                    Plugin.LogDebug("Device: " + device.DeviceName + " (" + device.Position + "), connected: " + device.IsConnected);
+                }
+            }
+            catch (Exception e) { Plugin.Log.LogError("Checking the bHaptics patterns failed: " + e); }
         }
 
         public void LOG(string logStr)
@@ -57,8 +95,12 @@ namespace MyBhapticsTactsuit
 
         public void PlaybackHaptics(String key, float intensity = 1.0f, float duration = 1.0f, float xzAngle = 0f, float yShift = 0f)
         {
-            BhapticsSDK2.Play(key.ToLower(), intensity, duration, xzAngle, yShift);
-            // LOG("Playing back: " + key);
+            int requestId = BhapticsSDK2.Play(key.ToLower(), intensity, duration, xzAngle, yShift);
+            if (Plugin.DebugLog)
+            {
+                Plugin.LogDebug("Play \"" + key.ToLower() + "\", intensity " + intensity.ToString("F2") + ", angle " + xzAngle.ToString("F0")
+                    + ", shift " + yShift.ToString("F2") + ", result " + requestId);
+            }
         }
 
         public void PlayBackHit(String key, float xzAngle, float yShift)

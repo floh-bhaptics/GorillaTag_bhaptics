@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using GorillaLocomotion;
@@ -17,7 +18,7 @@ using MyBhapticsTactsuit;
 
 namespace GorillaTag_bhaptics
 {
-    [BepInPlugin("org.bepinex.plugins.GorillaTag_bhaptics", "Gorilla Tag bhaptics integration", "3.1.0")]
+    [BepInPlugin("org.bepinex.plugins.GorillaTag_bhaptics", "Gorilla Tag bhaptics integration", "3.1.1")]
     public class Plugin : BaseUnityPlugin
     {
         public static TactsuitVR tactsuitVr;
@@ -25,12 +26,31 @@ namespace GorillaTag_bhaptics
         internal static new ManualLogSource Log;
 #pragma warning restore CS0109
 
+        // All patterns the mod plays. Used to warn about patterns missing in the bHaptics portal project.
+        public static readonly string[] AllPatterns =
+        {
+            "heartbeat", "colorchange", "movement_l", "movement_r", "zipline", "knockback", "launched",
+            "touch", "highfive_l", "highfive_r", "fistbump_l", "fistbump_r"
+        };
+
+        private static ConfigEntry<bool> debugLog;
+        public static bool DebugLog { get { return debugLog != null && debugLog.Value; } }
+
+        // Only written if DebugLog is switched on in BepInEx/config/org.bepinex.plugins.GorillaTag_bhaptics.cfg
+        public static void LogDebug(string text)
+        {
+            if (DebugLog) Log.LogMessage("[Debug] " + text);
+        }
+
         private void Awake()
         {
             // Make my own logger so it can be accessed from the Tactsuit class
             Log = base.Logger;
             // Plugin startup logic
             Logger.LogMessage("Plugin GorillaTag_bhaptics is loaded!");
+            debugLog = Config.Bind("Debug", "DebugLog", false,
+                "Write every played pattern, touch and other useful details to BepInEx/LogOutput.log. Restart the game after changing this.");
+            LogDebug("Debug log is on. Game version " + Application.version);
             tactsuitVr = new TactsuitVR();
             // one startup heartbeat so you know the vest works correctly
             tactsuitVr.PlaybackHaptics("HeartBeat");
@@ -65,7 +85,11 @@ namespace GorillaTag_bhaptics
 
         private static void TryPatch(Harmony harmony, Type patchClass)
         {
-            try { harmony.CreateClassProcessor(patchClass).Patch(); }
+            try
+            {
+                harmony.CreateClassProcessor(patchClass).Patch();
+                LogDebug("Patched " + patchClass.Name);
+            }
             catch (Exception e) { Log.LogError("Could not patch " + patchClass.Name + ": " + e); }
         }
 
@@ -117,7 +141,9 @@ namespace GorillaTag_bhaptics
             {
                 Safely(() =>
                 {
-                    float ramp = Mathf.InverseLerp(SlowSlap, HardSlap, GorillaTagger.Instance.handTapSpeed);
+                    float speed = GorillaTagger.Instance.handTapSpeed;
+                    float ramp = Mathf.InverseLerp(SlowSlap, HardSlap, speed);
+                    LogDebug("Hand tap " + (isLeftHand ? "left" : "right") + " at " + speed.ToString("F2") + " m/s");
                     tactsuitVr.Movement(!isLeftHand, Mathf.Lerp(MinIntensity, 1.0f, ramp));
                 });
             }
@@ -147,6 +173,7 @@ namespace GorillaTag_bhaptics
             {
                 // the game ignores anything slower as well
                 if (speed <= 0.01f) return;
+                LogDebug("Knockback at " + speed.ToString("F2") + " m/s");
                 if (tactsuitVr.IsPlaying("knockback")) return;
                 // you are pushed along direction, so the hit came from the opposite side
                 Vector3 hitFrom = player.bodyCollider.transform.InverseTransformDirection(-direction);
@@ -198,14 +225,20 @@ namespace GorillaTag_bhaptics
         [HarmonyPatch(typeof(GorillaTagger), "LateUpdate")]
         public class bhaptics_Touch
         {
-            // how close (in m) a hand has to get to the body to touch it, and how far it has to leave
-            private const float TouchDistance = 0.08f;
-            private const float ReleaseDistance = 0.16f;
+            // How close (in m) a hand has to get to the body to touch it, and how far it has to leave.
+            // Measured from the wrist to the game's body collider, which is thinner than the visible gorilla.
+            private const float TouchDistance = 0.20f;
+            private const float ReleaseDistance = 0.30f;
             private const float Cooldown = 0.25f;
+            // for the debug log: hands within this distance (in m) are followed until they leave again
+            private const float WatchDistance = 0.60f;
 
             private static readonly HashSet<Transform> touchingHands = new HashSet<Transform>();
             private static float nextTouch = 0f;
             private static bool failed = false;
+            // only used for the debug log
+            private static readonly Dictionary<Transform, float> closestApproach = new Dictionary<Transform, float>();
+            private static int lastPlayerCount = -1;
 
             [HarmonyPostfix]
             public static void Postfix()
@@ -221,31 +254,57 @@ namespace GorillaTag_bhaptics
                 GTPlayer player = GTPlayer.Instance;
                 if (player == null || player.bodyCollider == null) return;
                 IReadOnlyList<VRRig> rigs = VRRigCache.ActiveRigs;
+                if (DebugLog && rigs.Count != lastPlayerCount)
+                {
+                    lastPlayerCount = rigs.Count;
+                    CapsuleCollider body = player.bodyCollider;
+                    LogDebug("Players including you: " + rigs.Count + ". Your body: radius " + body.radius.ToString("F2")
+                        + ", height " + body.height.ToString("F2") + ", scale " + body.transform.lossyScale.y.ToString("F2"));
+                }
                 // only the local player is left, so nobody can be touching
                 if (rigs.Count <= 1) { touchingHands.Clear(); return; }
                 for (int i = 0; i < rigs.Count; i++)
                 {
                     VRRig rig = rigs[i];
                     if (rig == null || rig.isLocal) continue;
-                    CheckHand(player.bodyCollider, rig.leftHandTransform, rig.scaleFactor);
-                    CheckHand(player.bodyCollider, rig.rightHandTransform, rig.scaleFactor);
+                    CheckHand(player.bodyCollider, rig.leftHandTransform, rig.scaleFactor, i, "left");
+                    CheckHand(player.bodyCollider, rig.rightHandTransform, rig.scaleFactor, i, "right");
                 }
             }
 
-            private static void CheckHand(CapsuleCollider body, Transform hand, float handScale)
+            private static void CheckHand(CapsuleCollider body, Transform hand, float handScale, int player, string side)
             {
                 if (hand == null) return;
                 Vector3 local = body.transform.InverseTransformPoint(hand.position) - body.center;
                 float distance = DistanceToBody(local, body.height, body.radius) * body.transform.lossyScale.y;
+                if (DebugLog) WatchHand(hand, distance, player, side);
 
                 if (distance > ReleaseDistance * handScale) { touchingHands.Remove(hand); return; }
                 if (distance > TouchDistance * handScale) return;
-                if (!touchingHands.Add(hand)) return;
-                if (Time.time < nextTouch) return;
+                if (touchingHands.Contains(hand) || Time.time < nextTouch) return;
+                touchingHands.Add(hand);
                 nextTouch = Time.time + Cooldown;
 
-                float shift = Mathf.Clamp(local.y / body.height, -0.5f, 0.5f);
+                // not all the way to the edge, or a small pattern would be shifted off the vest
+                float shift = Mathf.Clamp(local.y / body.height, -0.4f, 0.4f);
+                LogDebug("Touched by the " + side + " hand of player " + player + ", distance " + distance.ToString("F2") + " m");
                 tactsuitVr.PlayBackHit("touch", GetAngle(local), shift);
+            }
+
+            // Logs how close a hand came once it has left again, to find a good TouchDistance
+            private static void WatchHand(Transform hand, float distance, int player, string side)
+            {
+                float closest;
+                bool watched = closestApproach.TryGetValue(hand, out closest);
+                if (distance <= WatchDistance)
+                {
+                    if (!watched || distance < closest) closestApproach[hand] = distance;
+                }
+                else if (watched)
+                {
+                    closestApproach.Remove(hand);
+                    LogDebug("The " + side + " hand of player " + player + " was near you, closest distance " + closest.ToString("F2") + " m");
+                }
             }
 
             // distance from a point to the surface of an upright capsule, negative if it is inside

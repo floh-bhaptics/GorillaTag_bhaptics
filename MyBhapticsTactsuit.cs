@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using BepInEx;
@@ -65,7 +64,7 @@ namespace MyBhapticsTactsuit
                 }
                 else
                 {
-                    List<string> names = deployed.Select(e => e.key).ToList();
+                    List<string> names = deployed.ConvertAll(e => e.key);
                     Plugin.LogDebug("Patterns in the bHaptics portal project: " + string.Join(", ", names));
                     foreach (string pattern in Plugin.AllPatterns)
                     {

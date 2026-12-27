@@ -13,6 +13,14 @@
     <FileAlignment>512</FileAlignment>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+  <!-- Adjust GameDir if the game lives somewhere else. -->
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == ''">D:\Games\Steam\steamapps\common\Gorilla Tag</GameDir>
+    <ManagedDir>$(GameDir)\Gorilla Tag_Data\Managed</ManagedDir>
+    <PluginsDir>$(GameDir)\BepInEx\plugins\</PluginsDir>
+    <!-- Where the mod lives, relative to the game folder. Same in the release ZIP, the installer relies on it. -->
+    <ModSubDir>BepInEx\plugins\bHaptics\</ModSubDir>
+  </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <DebugSymbols>true</DebugSymbols>
     <DebugType>full</DebugType>
@@ -25,22 +33,22 @@
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <DebugType>none</DebugType>
     <Optimize>true</Optimize>
-    <OutputPath>D:\Games\Steam\steamapps\common\Gorilla Tag\BepInEx\plugins\</OutputPath>
+    <OutputPath>bin\Release\</OutputPath>
     <DefineConstants>TRACE</DefineConstants>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="0Harmony">
-      <HintPath>D:\Games\Steam\steamapps\common\Gorilla Tag\BepInEx\core\0Harmony.dll</HintPath>
+      <HintPath>$(GameDir)\BepInEx\core\0Harmony.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Assembly-CSharp">
-      <HintPath>D:\Games\Steam\steamapps\common\Gorilla Tag\Gorilla Tag_Data\Managed\Assembly-CSharp.dll</HintPath>
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="BepInEx">
-      <HintPath>D:\Games\Steam\steamapps\common\Gorilla Tag\BepInEx\core\BepInEx.dll</HintPath>
+      <HintPath>$(GameDir)\BepInEx\core\BepInEx.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Bhaptics.Tact">
@@ -76,19 +84,26 @@
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Xml" />
     <Reference Include="UnityEngine">
-      <HintPath>D:\Games\Steam\steamapps\common\Gorilla Tag\Gorilla Tag_Data\Managed\UnityEngine.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
-      <HintPath>D:\Games\Steam\steamapps\common\Gorilla Tag\Gorilla Tag_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="UnityEngine.PhysicsModule">
-      <HintPath>D:\Games\Steam\steamapps\common\Gorilla Tag\Gorilla Tag_Data\Managed\UnityEngine.PhysicsModule.dll</HintPath>
+      <HintPath>$(ManagedDir)\UnityEngine.PhysicsModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="WebSocketDotNet, Version=1.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <HintPath>packages\WebSocketDotNet.1.0.0\lib\net45\WebSocketDotNet.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+  <!-- Newer Unity versions build their DLLs against netstandard 2.1, which .NET Framework doesn't come with. -->
+  <ItemGroup Condition="Exists('$(ManagedDir)\netstandard.dll')">
+    <Reference Include="netstandard">
+      <HintPath>$(ManagedDir)\netstandard.dll</HintPath>
       <Private>False</Private>
     </Reference>
   </ItemGroup>
@@ -103,7 +118,24 @@
     <None Include="packages.config" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <PropertyGroup>
-    <PostBuildEvent>XCOPY "$(SolutionDir)libs\bhaptics_library.dll" "$(TargetDir)\" /S /Y</PostBuildEvent>
-  </PropertyGroup>
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ModFiles Include="$(TargetPath)" />
+      <ModFiles Include="$(MSBuildProjectDirectory)\libs\Bhaptics.Tact.dll" />
+      <ModFiles Include="$(MSBuildProjectDirectory)\libs\bhaptics_library.dll" />
+    </ItemGroup>
+
+    <!-- 1. Copy the DLLs into the game. Older builds went straight into plugins, so remove that copy, or BepInEx finds the mod twice. -->
+    <Delete Files="$(PluginsDir)$(AssemblyName).dll" />
+    <Copy SourceFiles="@(ModFiles)" DestinationFolder="$(GameDir)\$(ModSubDir)" SkipUnchangedFiles="false" Condition="Exists('$(PluginsDir)')" />
+    <Message Importance="high" Text="Copied mod DLLs to $(GameDir)\$(ModSubDir)" Condition="Exists('$(PluginsDir)')" />
+    <Warning Text="Plugins folder not found, skipped copy: $(PluginsDir)" Condition="!Exists('$(PluginsDir)')" />
+
+    <!-- 2. Create the release ZIP (unzip into the game folder) -->
+    <RemoveDir Directories="$(TargetDir)zip" />
+    <Copy SourceFiles="@(ModFiles)" DestinationFolder="$(TargetDir)zip\$(ModSubDir)" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)\Releases" />
+    <ZipDirectory SourceDirectory="$(TargetDir)zip" DestinationFile="$(MSBuildProjectDirectory)\Releases\$(AssemblyName).zip" Overwrite="true" />
+    <Message Importance="high" Text="Created $(MSBuildProjectDirectory)\Releases\$(AssemblyName).zip" />
+  </Target>
 </Project>

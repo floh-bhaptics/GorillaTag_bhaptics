@@ -71,26 +71,8 @@ namespace MyBhapticsTactsuit
 
         public void Movement(bool isRightHand, float intensity = 1.0f)
         {
-            // weaponName is a parameter that will go into the vest feedback pattern name
-            // isRightHand is just which side the feedback is on
-            // intensity should usually be between 0 and 1
-
-
-            // make postfix according to parameter
-            string postfix = "_L";
-            if (isRightHand) { postfix = "_R";}
-
-            // stitch together pattern names for Arm and Hand recoil
-            string keyHand = "MovementHands" + postfix;
-            string keyArm = "MovementArms" + postfix;
-            // vest pattern name contains the weapon name. This way, you can quickly switch
-            // between swords, pistols, shotguns, ... by just changing the shoulder feedback
-            // and scaling via the intensity for arms and hands
-            string keyVest = "MovementVest" + postfix;
-            if ((IsPlaying(keyArm)) | (IsPlaying(keyHand)) | (IsPlaying(keyVest))) return;
-            PlaybackHaptics(keyHand);
-            PlaybackHaptics(keyArm);
-            PlaybackHaptics(keyVest);
+            // one pattern per side, containing vest, arms and hands
+            PlaybackHaptics(isRightHand ? "movement_r" : "movement_l", intensity);
         }
 
 

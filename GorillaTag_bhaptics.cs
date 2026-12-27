@@ -94,14 +94,25 @@ namespace GorillaTag_bhaptics
         }
 
 
+        // The game also calls this with the unchanged color, e.g. when another player's skin cosmetic is switched off.
+        // So only play the effect if your own color is really a different one than before.
         [HarmonyPatch(typeof(GorillaTagger), "UpdateColor", new Type[] { typeof(float), typeof(float), typeof(float) })]
         public class bhaptics_UpdateColor
         {
+            private static Vector3? lastColor = null;
+
             [HarmonyPostfix]
-            public static void Postfix(GorillaTagger __instance)
+            public static void Postfix(float red, float green, float blue)
             {
-                //tactsuitVr.LOG("UpdateColor: "); 
-                tactsuitVr.PlaybackHaptics("ColorChange");
+                Safely(() =>
+                {
+                    Vector3 color = new Vector3(red, green, blue);
+                    // the first call only sets your saved color on startup
+                    bool changed = lastColor.HasValue && (color - lastColor.Value).magnitude > 0.001f;
+                    lastColor = color;
+                    LogDebug("Color update, " + (changed ? "new color" : "nothing changed"));
+                    if (changed) tactsuitVr.PlaybackHaptics("ColorChange");
+                });
             }
         }
 
@@ -109,12 +120,13 @@ namespace GorillaTag_bhaptics
         public class bhaptics_ApplyStatusEffect
         {
             [HarmonyPostfix]
-            public static void Postfix(GorillaTagger __instance, GorillaTagger.StatusEffect newStatus, float duration)
+            public static void Postfix(GorillaTagger.StatusEffect newStatus)
             {
-                //tactsuitVr.LOG("Status: " + newStatus.ToString() + " " + duration.ToString() + " " + __instance.myVRRig.playerName + " " + __instance.offlineVRRig.playerName);
-                //tactsuitVr.LOG("Go on: " + __instance.myVRRig.isMyPlayer.ToString() + " ");
-                //if (__instance.currentStatus == newStatus) return;
-                tactsuitVr.PlaybackHaptics("ColorChange");
+                Safely(() =>
+                {
+                    LogDebug("Status effect: " + newStatus);
+                    tactsuitVr.PlaybackHaptics("ColorChange");
+                });
             }
         }
 
